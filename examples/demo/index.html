@@ -1,0 +1,103 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no">
+<title>cleanmask-three demo — drag to clean</title>
+<style>
+  html,body{margin:0;height:100%;overflow:hidden;background:#1a120b;font-family:system-ui,sans-serif;color:#fff}
+  #hud{position:fixed;inset:auto 0 0 0;padding:14px 18px;display:flex;gap:16px;align-items:center;background:linear-gradient(transparent,rgba(0,0,0,.55))}
+  #bar{flex:1;height:10px;border-radius:5px;background:rgba(255,255,255,.2);overflow:hidden}
+  #fill{height:100%;width:0;background:#ffb347;transition:width .15s}
+  button{background:#ffb347;border:0;border-radius:8px;padding:8px 14px;font-weight:600;cursor:pointer}
+  #title{position:fixed;top:14px;left:18px;text-shadow:0 1px 4px #000}
+  #title b{font-size:20px} #title span{display:block;opacity:.85;font-size:13px;margin-top:2px}
+</style>
+<script type="importmap">
+{"imports":{"three":"https://unpkg.com/three@0.160.0/build/three.module.js","cleanmask-three":"../../src/index.js","cleanmask-three/three":"../../src/three.js"}}
+</script>
+</head>
+<body>
+<div id="title"><b>cleanmask-three</b><span>Drag on the ground to clean it. Progress is saved locally.</span></div>
+<div id="hud"><span id="pct">0%</span><div id="bar"><div id="fill"></div></div><button id="reset">Reset</button></div>
+<script type="module">
+import * as THREE from 'three';
+import { DirtMask } from 'cleanmask-three';
+import { DirtGround } from 'cleanmask-three/three';
+
+const renderer = new THREE.WebGLRenderer({ antialias: true });
+renderer.setPixelRatio(Math.min(devicePixelRatio, 2));
+renderer.setSize(innerWidth, innerHeight);
+document.body.appendChild(renderer.domElement);
+
+const scene = new THREE.Scene();
+scene.background = new THREE.Color(0x2a1a0e);
+scene.fog = new THREE.Fog(0x2a1a0e, 18, 42);
+const camera = new THREE.PerspectiveCamera(50, innerWidth / innerHeight, 0.1, 100);
+camera.position.set(0, 13, 13);
+camera.lookAt(0, 0, 0);
+scene.add(new THREE.HemisphereLight(0xffe0b3, 0x40260f, 1.1));
+
+// Restore previous cleaning progress, if any.
+let mask;
+try { mask = DirtMask.deserialize(JSON.parse(localStorage.getItem('cleanmask-demo'))); }
+catch { mask = undefined; }
+const ground = new DirtGround({ size: 20, resolution: 256, mask });
+scene.add(ground);
+
+// A few rocks for depth.
+const rockGeo = new THREE.DodecahedronGeometry(0.6, 0);
+const rockMat = new THREE.MeshStandardMaterial({ color: 0x6b4a2f, roughness: 1 });
+for (let i = 0; i < 26; i++) {
+  const rock = new THREE.Mesh(rockGeo, rockMat);
+  const a = Math.random() * Math.PI * 2, r = 7 + Math.random() * 6;
+  rock.position.set(Math.cos(a) * r, 0.25, Math.sin(a) * r);
+  rock.scale.setScalar(0.5 + Math.random() * 1.4);
+  rock.rotation.set(Math.random() * 3, Math.random() * 3, Math.random() * 3);
+  scene.add(rock);
+}
+
+const pct = document.getElementById('pct'), fill = document.getElementById('fill');
+function refreshHud() {
+  const p = Math.round(ground.progress() * 100);
+  pct.textContent = p + '% clean';
+  fill.style.width = p + '%';
+}
+refreshHud();
+
+const raycaster = new THREE.Raycaster();
+const pointer = new THREE.Vector2();
+let lastUv = null, saveTimer = 0;
+function cleanAtEvent(e) {
+  pointer.set((e.clientX / innerWidth) * 2 - 1, -(e.clientY / innerHeight) * 2 + 1);
+  raycaster.setFromCamera(pointer, camera);
+  const hit = raycaster.intersectObject(ground)[0];
+  if (!hit) { lastUv = null; return; }
+  const uv = ground.worldToUv(hit.point);
+  if (!uv) return;
+  const opts = { radius: 0.055, strength: 0.35 };
+  if (lastUv) ground.mask.brushLine(lastUv.u, lastUv.v, uv.u, uv.v, opts);
+  else ground.mask.brush(uv.u, uv.v, opts);
+  ground.syncTexture();
+  lastUv = uv;
+  refreshHud();
+  clearTimeout(saveTimer);
+  saveTimer = setTimeout(() => localStorage.setItem('cleanmask-demo', JSON.stringify(ground.mask.serialize())), 400);
+}
+let down = false;
+renderer.domElement.addEventListener('pointerdown', (e) => { down = true; lastUv = null; cleanAtEvent(e); });
+addEventListener('pointermove', (e) => { if (down) cleanAtEvent(e); });
+addEventListener('pointerup', () => { down = false; lastUv = null; });
+document.getElementById('reset').onclick = () => {
+  ground.mask.reset(); ground.syncTexture(true); refreshHud();
+  localStorage.removeItem('cleanmask-demo');
+};
+addEventListener('resize', () => {
+  camera.aspect = innerWidth / innerHeight;
+  camera.updateProjectionMatrix();
+  renderer.setSize(innerWidth, innerHeight);
+});
+renderer.setAnimationLoop(() => renderer.render(scene, camera));
+</script>
+</body>
+</html>
